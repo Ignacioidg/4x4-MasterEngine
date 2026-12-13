@@ -1,92 +1,147 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text;
+using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
-using _4x4MasterEngine.Application.Interfaces;
-using _4x4MasterEngine.Application.Services;
-using _4x4MasterEngine.Infrastructure.Persistence;
-using _4x4MasterEngine.Infrastructure.Repositories;
-using _4x4MasterEngine.Infrastructure.Security;
-using _4x4MasterEngine.Infrastructure.Services;
-using _4x4MasterEngine.API.Services;
-using _4x4MasterEngine.API.Middleware;
-using _4x4MasterEngine.Domain.Entities;
-using _4x4MasterEngine.Domain.Enums;
+using MasterEngine4x4.API.Middlewares;
+using MasterEngine4x4.API.SeguridadWeb;
+using MasterEngine4x4.Aplicacion.Contratos;
+using MasterEngine4x4.Aplicacion.Patrones.EstrategiasCompatibilidad;
+using MasterEngine4x4.Aplicacion.Servicios;
+using MasterEngine4x4.Infraestructura.AdaptadoresExternos;
+using MasterEngine4x4.Infraestructura.Persistencia;
+using MasterEngine4x4.Infraestructura.Repositorios;
+using MasterEngine4x4.Infraestructura.Seguridad;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
+// 1. Controladores JSON (conservando PascalCase y evitando ciclos de navegación EF Core)
 builder.Services.AddControllers()
-    .AddJsonOptions(options =>
+    .AddJsonOptions(opciones =>
     {
-        options.JsonSerializerOptions.PropertyNamingPolicy = null;
+        opciones.JsonSerializerOptions.PropertyNamingPolicy = null;
+        opciones.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
     });
 
-// Configure DB Context with SQL Server
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+// 2. Persistencia SQL Server LocalDB (ContextoBaseDatos con Auditoría y Enmascaramiento)
+builder.Services.AddDbContext<ContextoBaseDatos>(opciones =>
+    opciones.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// Authentication & JWT Config
-var jwtKey = builder.Configuration["Jwt:Key"] ?? "4x4MasterEngineSuperSecretSecureKey123456789";
-var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "4ME-API";
-var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "4ME-Client";
+// 3. Autenticación JWT Bearer + Validación en Servidor contra Lista de Revocación (Logout Real)
+var claveJwt = builder.Configuration["Jwt:Key"] ?? "4x4MasterEngine_SuperClaveSecreta_JWT_256Bits_2026!#";
+var emisorJwt = builder.Configuration["Jwt:Issuer"] ?? "4ME-API";
+var audienciaJwt = builder.Configuration["Jwt:Audience"] ?? "4ME-Client";
 
-builder.Services.AddAuthentication(options =>
+builder.Services.AddAuthentication(opciones =>
 {
-    options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
-    options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+    opciones.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+    opciones.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
 })
-.AddJwtBearer(options =>
+.AddJwtBearer(opciones =>
 {
-    options.TokenValidationParameters = new TokenValidationParameters
+    opciones.TokenValidationParameters = new TokenValidationParameters
     {
         ValidateIssuer = true,
         ValidateAudience = true,
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
-        ValidIssuer = jwtIssuer,
-        ValidAudience = jwtAudience,
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey))
+        ClockSkew = TimeSpan.FromSeconds(30),
+        ValidIssuer = emisorJwt,
+        ValidAudience = audienciaJwt,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(claveJwt))
+    };
+
+    // Verifica en cada petición si el JTI del token fue revocado (Logout o Cambio de Clave)
+    opciones.Events = new JwtBearerEvents
+    {
+        OnTokenValidated = async contexto =>
+        {
+            var jti = contexto.Principal?.FindFirstValue(JwtRegisteredClaimNames.Jti);
+            if (!string.IsNullOrWhiteSpace(jti))
+            {
+                var servicioAuth = contexto.HttpContext.RequestServices.GetRequiredService<IServicioAutenticacion>();
+                if (await servicioAuth.EstaTokenRevocadoAsync(jti))
+                {
+                    contexto.Fail("Este token de sesión fue revocado. Inicie sesión nuevamente.");
+                }
+            }
+        }
     };
 });
 
-// Configure CORS
-builder.Services.AddCors(options =>
+// 4. Rate Limiting Nativo .NET 9 (Protección anti fuerza bruta y DoS en Login/Registro)
+builder.Services.AddRateLimiter(opciones =>
 {
-    options.AddDefaultPolicy(policy =>
+    opciones.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    opciones.OnRejected = async (contexto, tokenCancelacion) =>
     {
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod();
+        contexto.HttpContext.Response.ContentType = "application/json";
+        await contexto.HttpContext.Response.WriteAsync(
+            "{\"Message\":\"Demasiados intentos desde esta dirección IP. Aguarde un minuto antes de reintentar.\"}",
+            tokenCancelacion);
+    };
+
+    opciones.AddPolicy("politica_autenticacion", contextoHttp =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: contextoHttp.Connection.RemoteIpAddress?.ToString() ?? "local",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
+
+// 5. Política CORS controlada para entorno local y desarrollo SPA
+builder.Services.AddCors(opciones =>
+{
+    opciones.AddDefaultPolicy(politica =>
+    {
+        politica.AllowAnyOrigin()
+                .AllowAnyHeader()
+                .AllowAnyMethod();
     });
 });
 
-// Register custom services and interfaces
+// 6. Inyección de Dependencias (Patrones Adapter, Strategy, Repository y Módulo de Seguridad)
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddHttpClient<ICarQueryService, CarQueryService>();
-builder.Services.AddHttpClient<IVehicleCatalogService, NhtsaVpicService>();
-builder.Services.AddHttpClient<IMercadoLibreService, MercadoLibreService>();
-builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
-builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
-builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
-builder.Services.AddScoped<ICompatibilidadRulesEngine, CompatibilidadRulesEngine>();
-builder.Services.AddScoped<IPresupuestoService, PresupuestoService>();
-builder.Services.AddScoped<IMaintenanceTrackerService, MaintenanceTrackerService>();
+builder.Services.AddHttpClient<IServicioCatalogoVehiculos, AdaptadorCatalogoNhtsa>();
+builder.Services.AddHttpClient<IServicioTiendaMercadoLibre, AdaptadorMercadoLibre>();
 
-// Register Repositories
-builder.Services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
-builder.Services.AddScoped<IVehiculoRepository, VehiculoRepository>();
-builder.Services.AddScoped<IAccesorioRepository, AccesorioRepository>();
-builder.Services.AddScoped<IReglaCompatibilidadRepository, ReglaCompatibilidadRepository>();
+// Seguridad
+builder.Services.AddScoped<IUsuarioActual, ServicioUsuarioActual>();
+builder.Services.AddScoped<IEncriptadorContrasena, EncriptadorContrasenaPbkdf2>();
+builder.Services.AddScoped<IValidadorPoliticaContrasena, ValidadorPoliticaContrasena>();
+builder.Services.AddScoped<IGeneradorTokenJwt, GeneradorTokenJwt>();
+builder.Services.AddScoped<IServicioAutenticacion, ServicioAutenticacion>();
+builder.Services.AddScoped<IServicioGestionSeguridad, ServicioGestionSeguridad>();
 
-// Learn more about configuring OpenAPI
+// Estrategias GoF de Compatibilidad (Patrón Strategy)
+builder.Services.AddScoped<IEstrategiaReglaCompatibilidad, EstrategiaRequisito>();
+builder.Services.AddScoped<IEstrategiaReglaCompatibilidad, EstrategiaIncompatibilidad>();
+builder.Services.AddScoped<IMotorReglasCompatibilidad, MotorReglasCompatibilidad>();
+
+// Servicios de Negocio
+builder.Services.AddScoped<IServicioPresupuesto, ServicioPresupuesto>();
+builder.Services.AddScoped<IServicioSeguimientoMantenimiento, ServicioSeguimientoMantenimiento>();
+
+// Repositorios (Patrón Repository)
+builder.Services.AddScoped(typeof(IRepositorioGenerico<>), typeof(RepositorioGenerico<>));
+builder.Services.AddScoped<IRepositorioVehiculos, RepositorioVehiculos>();
+builder.Services.AddScoped<IRepositorioAccesorios, RepositorioAccesorios>();
+builder.Services.AddScoped<IRepositorioReglasCompatibilidad, RepositorioReglasCompatibilidad>();
+
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
-app.UseMiddleware<ErrorHandlingMiddleware>();
+// 7. Pipeline HTTP (Patrón Chain of Responsibility de Seguridad y Errores)
+app.UseMiddleware<MiddlewareCabecerasSeguridad>();
+app.UseMiddleware<MiddlewareManejoErrores>();
 
 if (app.Environment.IsDevelopment())
 {
@@ -106,88 +161,38 @@ app.UseStaticFiles(new StaticFileOptions
         }
     }
 });
+
 app.UseHttpsRedirection();
 app.UseCors();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 app.MapFallbackToFile("index.html");
 
-// Database Migration and Seeding
+// 8. Inicialización Automática de Base de Datos y Datos Semilla (Seguridad Composite + Catálogo)
 using (var scope = app.Services.CreateScope())
 {
-    var services = scope.ServiceProvider;
+    var servicios = scope.ServiceProvider;
     try
     {
-        var context = services.GetRequiredService<ApplicationDbContext>();
-        
-        // EnsureCreated checks if database exists; if not, creates database and tables
-        context.Database.EnsureCreated();
+        var contexto = servicios.GetRequiredService<ContextoBaseDatos>();
+        contexto.Database.EnsureCreated();
+        contexto.Database.ExecuteSqlRaw(@"
+            IF COL_LENGTH('Vehiculos', 'UsuarioId') IS NULL
+            BEGIN
+                ALTER TABLE Vehiculos ADD UsuarioId INT NULL;
+            END");
 
-        var passwordHasher = services.GetRequiredService<IPasswordHasher>();
-        SeedDatabase(context, passwordHasher);
+        var encriptador = servicios.GetRequiredService<IEncriptadorContrasena>();
+        InicializadorBaseDatos.InicializarDatosSemilla(contexto, encriptador);
     }
     catch (Exception ex)
     {
-        var logger = services.GetRequiredService<ILogger<Program>>();
-        logger.LogError(ex, "An error occurred while migrating or seeding the database.");
+        var logger = servicios.GetRequiredService<ILogger<Program>>();
+        logger.LogError(ex, "Error al inicializar la base de datos y los datos semilla.");
     }
 }
 
 app.Run();
-
-void SeedDatabase(ApplicationDbContext context, IPasswordHasher passwordHasher)
-{
-    // Seed Users
-    if (!context.Users.Any())
-    {
-        context.Users.AddRange(
-            new User { Username = "admin", PasswordHash = passwordHasher.HashPassword("admin"), Role = "Administrador" },
-            new User { Username = "user", PasswordHash = passwordHasher.HashPassword("user"), Role = "Usuario" }
-        );
-        context.SaveChanges();
-    }
-
-    // Seed Accessories
-    if (!context.Accesorios.Any())
-    {
-        var neum37 = new Accesorio { Nombre = "Neumatico de 37 pulgadas MaxClaw", Descripcion = "Neumáticos off-road extremos de 37 pulgadas.", Precio = 450.00m, Categoria = "Neumatico" };
-        var susp4 = new Accesorio { Nombre = "Suspension Reforzada de 4 pulgadas ToughDog", Descripcion = "Kit de suspensión de 4 pulgadas para trabajo pesado.", Precio = 1200.00m, Categoria = "Suspension" };
-        var neum35 = new Accesorio { Nombre = "Neumatico de 35 pulgadas TrailRunner", Descripcion = "Neumáticos todoterreno de 35 pulgadas.", Precio = 350.00m, Categoria = "Neumatico" };
-        var susp2 = new Accesorio { Nombre = "Suspension de 2 pulgadas IronMan", Descripcion = "Kit de suspensión estándar de 2 pulgadas.", Precio = 800.00m, Categoria = "Suspension" };
-        var paragolpes = new Accesorio { Nombre = "Paragolpes Off-road de Acero Rhino", Descripcion = "Paragolpes delantero de acero de alta resistencia.", Precio = 750.00m, Categoria = "Paragolpes" };
-        var winch = new Accesorio { Nombre = "Malacate / Winch Warn 12000 lbs", Descripcion = "Winch de rescate con cable sintético de 12000 lbs.", Precio = 600.00m, Categoria = "Winch" };
-
-        context.Accesorios.AddRange(neum37, susp4, neum35, susp2, paragolpes, winch);
-        context.SaveChanges();
-
-        // Seed Rules
-        context.ReglasCompatibilidad.AddRange(
-            // Neumatico 37 requiere suspension 4
-            new ReglaCompatibilidad { ComponenteOrigenId = neum37.Id, ComponenteDestinoId = susp4.Id, Tipo = TipoRegla.Requisito },
-            // Neumatico 37 es incompatible con suspension 2
-            new ReglaCompatibilidad { ComponenteOrigenId = neum37.Id, ComponenteDestinoId = susp2.Id, Tipo = TipoRegla.Incompatibilidad },
-            // Winch requiere paragolpes
-            new ReglaCompatibilidad { ComponenteOrigenId = winch.Id, ComponenteDestinoId = paragolpes.Id, Tipo = TipoRegla.Requisito }
-        );
-        context.SaveChanges();
-
-        // Seed default Vehicle
-        var jeep = new Vehiculo
-        {
-            Marca = "Jeep",
-            Modelo = "Wrangler Rubicon",
-            Anio = 2022,
-            Patente = "AF370ME",
-            ComponentesDesgaste = new List<ComponenteDesgaste>
-            {
-                new ComponenteDesgaste { Nombre = "Suspension y Amortiguadores", VidaUtilKmEquivalentes = 80000, DesgasteAcumulado = 0, KilometrosSeverosAcumulados = 0 },
-                new ComponenteDesgaste { Nombre = "Neumaticos Todoterreno", VidaUtilKmEquivalentes = 60000, DesgasteAcumulado = 0, KilometrosSeverosAcumulados = 0 },
-                new ComponenteDesgaste { Nombre = "Pastillas y Discos de Freno", VidaUtilKmEquivalentes = 40000, DesgasteAcumulado = 0, KilometrosSeverosAcumulados = 0 }
-            }
-        };
-        context.Vehiculos.Add(jeep);
-        context.SaveChanges();
-    }
-}

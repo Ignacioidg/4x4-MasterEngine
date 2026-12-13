@@ -29,13 +29,14 @@ Plataforma integral de ingeniería automotriz, simulación off-road y telemetrí
    - Acceso directo a las publicaciones oficiales en Mercado Libre.
 
 4. **Route Tracker & Telemetría Predictiva de Desgaste:**
-   - Registro de kilómetros con factores de multiplicación según el tipo de terreno (Asfalto 1.0x, Arena 1.5x, Barro 2.0x, Roca 3.0x).
-   - Alertas de mantenimiento preventivo al superar el 80% de vida útil con enlace directo para buscar el repuesto en Mercado Libre.
+   - Registro de kilómetros con factores de multiplicación según el tipo de terreno (Asfalto 1.0x, Arena 1.5x, Barro 2.0x, Piedra 2.5x).
+   - Alertas de mantenimiento preventivo al alcanzar el 80% de desgaste, reseteo por service a 0% y enlace directo para buscar el repuesto en Mercado Libre.
 
-5. **Persistencia Permanente & Auditoría:**
-   - Base de datos SQL Server LocalDB permanente.
-   - Control de acceso por roles (Administrador / Usuario) con tokens JWT y hashing seguro BCrypt.
-   - Bitácora de auditoría detallada de operaciones.
+5. **Módulo de Seguridad Profesional & Auditoría (T02 / T03 / T06):**
+   - Hashing criptográfico **PBKDF2-HMAC-SHA256** (100.000 iteraciones + Salt 128-bit + comparación en tiempo constante).
+   - **Patrón Composite** para roles y grupos jerárquicos de permisos atómicos con validación `[RequierePermiso("...")]`.
+   - **JWT + Refresh Token con rotación**, detección de reutilización de token robado, **Logout real en servidor** (lista de revocación por `jti`), bloqueo anti fuerza bruta (5 fallos), Rate Limiting y cabeceras OWASP.
+   - Bitácora de auditoría automática con IP y enmascaramiento de campos sensibles (`[PROTEGIDO]`).
 
 ---
 
@@ -47,14 +48,14 @@ Plataforma integral de ingeniería automotriz, simulación off-road y telemetrí
    ```
 2. Abrir `4x4MasterEngine.sln` en **Visual Studio 2022**.
 3. Presionar **Play / F5** ▶️.
-   - Visual Studio compila automáticamente React, lo empaqueta dentro de `wwwroot`, inicia el backend y abre el navegador en `http://localhost:5234`.
+   - Visual Studio compila automáticamente React, lo empaqueta dentro de `wwwroot`, inicializa SQL Server (`4x4MasterEngineDb_V2`) y abre el navegador.
 
-### Credenciales de Prueba:
-- **Administrador:** `admin` / `admin`
-- **Usuario Estándar:** `user` / `user`
+### Credenciales de Prueba (Política OWASP):
+- **Administrador:** `admin` / `Admin123!`
+- **Usuario Estándar:** `user` / `User123!`
 
 ---
 
-## 📖 Documentación y Contexto
-- [Arquitectura del Sistema](docs/ai_context/SYSTEM_ARCHITECTURE.md)
-- [Prompt de Continuidad de Sesión para IA](docs/chat_continuity/CONTINUATION_PROMPT.md)
+## 📖 Documentación y Guías de Exposición
+- [Guía Maestra de Exposición de Código y Patrones](GUIA_EXPOSICION_CODIGO.md)
+- Guías `LEEME.md` dentro de cada proyecto y carpeta principal.

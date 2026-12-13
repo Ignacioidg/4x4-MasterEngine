@@ -4,7 +4,7 @@
     <TargetFramework>net9.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>_4x4MasterEngine.API</RootNamespace>
+    <RootNamespace>MasterEngine4x4.API</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,11 +17,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\4x4MasterEngine.Application\4x4MasterEngine.Application.csproj" />
-    <ProjectReference Include="..\4x4MasterEngine.Infrastructure\4x4MasterEngine.Infrastructure.csproj" />
+    <ProjectReference Include="..\4x4MasterEngine.Aplicacion\4x4MasterEngine.Aplicacion.csproj" />
+    <ProjectReference Include="..\4x4MasterEngine.Infraestructura\4x4MasterEngine.Infraestructura.csproj" />
   </ItemGroup>
 
-  <!-- Auto-build React frontend into wwwroot -->
+  <!-- Compilación unificada automática del Frontend React hacia wwwroot -->
   <Target Name="BuildFrontend" BeforeTargets="Build">
     <Message Importance="high" Text="[4ME] Compilando React Frontend en wwwroot..." />
     <Exec Command="npm.cmd run build" WorkingDirectory="..\frontend" ContinueOnError="true" />
