@@ -15,6 +15,7 @@ namespace MasterEngine4x4.Infraestructura.Persistencia;
 public class ContextoBaseDatos : DbContext
 {
     private readonly IUsuarioActual _usuarioActual;
+    public bool OmitirAuditoriaTemporal { get; set; }
 
     private static readonly HashSet<string> PropiedadesSensibles = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -206,6 +207,8 @@ public class ContextoBaseDatos : DbContext
 
     private void RegistrarAuditoriaAutomatica()
     {
+        if (OmitirAuditoriaTemporal) return;
+
         ChangeTracker.DetectChanges();
         var entradasAuditoria = new List<EntradaAuditoriaTemporal>();
         var nombreUsuario = _usuarioActual?.NombreUsuario ?? "Sistema";

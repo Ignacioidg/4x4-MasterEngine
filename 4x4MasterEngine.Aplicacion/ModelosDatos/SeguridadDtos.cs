@@ -67,3 +67,27 @@ public class CrearGrupoPermisosDto
     public string? CodigoSubgrupoHeredado { get; set; }
     public List<string> CodigosPermisos { get; set; } = new();
 }
+
+public class EditarUsuarioDto
+{
+    public string NombreUsuario { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+}
+
+public class BackupInfoDto
+{
+    public string Archivo { get; set; } = string.Empty;
+    public string Nombre { get; set; } = string.Empty;
+    public DateTime FechaCreacionUtc { get; set; }
+    public long TamanoBytes { get; set; }
+}
+
+public class CrearBackupDto
+{
+    public string Nombre { get; set; } = string.Empty;
+}
+
+public class RestaurarBackupDto
+{
+    public string Archivo { get; set; } = string.Empty;
+}

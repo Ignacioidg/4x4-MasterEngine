@@ -56,4 +56,12 @@ public interface IServicioGestionSeguridad
     Task<ResultadoOperacion> ActualizarPermisosDeGrupoAsync(int grupoId, List<string> codigosPermisos, string adminEjecutor, string direccionIp);
     Task<ResultadoOperacion<GrupoPermisosDto>> CrearGrupoPermisosAsync(CrearGrupoPermisosDto dto, string adminEjecutor, string direccionIp);
     Task<ResultadoOperacion> EliminarGrupoPermisosAsync(int grupoId, string adminEjecutor, string direccionIp);
+    Task<ResultadoOperacion> EditarDatosUsuarioAsync(int usuarioId, EditarUsuarioDto dto, string adminEjecutor, string direccionIp);
+}
+
+public interface IServicioResguardo
+{
+    List<BackupInfoDto> ListarBackups();
+    Task<ResultadoOperacion<BackupInfoDto>> GenerarBackupAsync(string nombre, string adminEjecutor, string direccionIp);
+    Task<ResultadoOperacion> RestaurarBackupAsync(string archivo, string adminEjecutor, string direccionIp);
 }

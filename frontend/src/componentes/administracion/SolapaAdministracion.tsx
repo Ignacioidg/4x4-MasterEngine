@@ -15,9 +15,13 @@ import {
   KeyRound,
   Layers,
   Check,
+  DatabaseBackup,
+  RotateCcw,
+  Pencil,
 } from 'lucide-react';
 import { llamarApi } from '../../servicios/clienteApi';
 import {
+  BackupInfoDto,
   GrupoPermisosDto,
   PermisoSistemaDto,
   RegistroAuditoriaDto,
@@ -30,14 +34,25 @@ interface PropiedadesSolapaAdministracion {
 }
 
 export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = ({ mostrarNotificacion }) => {
-  const { catalogoAccesorios, reglasCompatibilidad, actualizarCatalogoYReglas } = usarVehiculo();
+  const { catalogoAccesorios, reglasCompatibilidad, actualizarCatalogoYReglas, actualizarListaVehiculos } = usarVehiculo();
 
   const [registrosAuditoria, setRegistrosAuditoria] = useState<RegistroAuditoriaDto[]>([]);
   const [usuariosSistema, setUsuariosSistema] = useState<UsuarioSeguridadDto[]>([]);
   const [gruposPermisos, setGruposPermisos] = useState<GrupoPermisosDto[]>([]);
   const [catalogoPermisos, setCatalogoPermisos] = useState<PermisoSistemaDto[]>([]);
+  const [backupsDisponibles, setBackupsDisponibles] = useState<BackupInfoDto[]>([]);
   const [cargandoDatos, setCargandoDatos] = useState<boolean>(false);
   const [filtroAuditoria, setFiltroAuditoria] = useState<string>('');
+
+  // Resguardo y Restauración (T07)
+  const [nombreBackup, setNombreBackup] = useState<string>('');
+  const [backupSeleccionado, setBackupSeleccionado] = useState<string>('');
+  const [procesandoBackup, setProcesandoBackup] = useState<boolean>(false);
+
+  // Editar nombre/email de usuario desde Admin
+  const [usuarioEditandoId, setUsuarioEditandoId] = useState<number | null>(null);
+  const [editNombreUsuario, setEditNombreUsuario] = useState<string>('');
+  const [editEmailUsuario, setEditEmailUsuario] = useState<string>('');
 
   // Resetear contraseña desde Admin (T02)
   const [usuarioResetId, setUsuarioResetId] = useState<number | null>(null);
@@ -69,16 +84,22 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
   const cargarPanelSeguridadYAuditoria = async () => {
     setCargandoDatos(true);
     try {
-      const [logs, usuarios, grupos, permisos] = await Promise.all([
+      const [logs, usuarios, grupos, permisos, backups] = await Promise.all([
         llamarApi<RegistroAuditoriaDto[]>('/audit').catch(() => []),
         llamarApi<UsuarioSeguridadDto[]>('/seguridad/usuarios').catch(() => []),
         llamarApi<GrupoPermisosDto[]>('/seguridad/grupos').catch(() => []),
         llamarApi<PermisoSistemaDto[]>('/seguridad/permisos').catch(() => []),
+        llamarApi<BackupInfoDto[]>('/seguridad/backups').catch(() => []),
       ]);
       setRegistrosAuditoria(Array.isArray(logs) ? logs : []);
       setUsuariosSistema(Array.isArray(usuarios) ? usuarios : []);
       setGruposPermisos(Array.isArray(grupos) ? grupos : []);
       setCatalogoPermisos(Array.isArray(permisos) ? permisos : []);
+      const listaBackups = Array.isArray(backups) ? backups : [];
+      setBackupsDisponibles(listaBackups);
+      if (listaBackups.length > 0 && !listaBackups.some((b) => b.Archivo === backupSeleccionado)) {
+        setBackupSeleccionado(listaBackups[0].Archivo);
+      }
     } catch (err: any) {
       mostrarNotificacion(err.message || 'Error cargando panel de seguridad', 'error');
     } finally {
@@ -136,6 +157,73 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
       await cargarPanelSeguridadYAuditoria();
     } catch (err: any) {
       mostrarNotificacion(err.message || 'Error al resetear contraseña', 'error');
+    }
+  };
+
+  const abrirEdicionUsuario = (u: UsuarioSeguridadDto) => {
+    if (usuarioEditandoId === u.Id) {
+      setUsuarioEditandoId(null);
+      return;
+    }
+    setUsuarioEditandoId(u.Id);
+    setEditNombreUsuario(u.Username);
+    setEditEmailUsuario(u.Email);
+  };
+
+  const guardarEdicionUsuario = async (usuarioId: number) => {
+    if (!editNombreUsuario.trim() || !editEmailUsuario.trim()) return;
+    try {
+      const resp = await llamarApi<{ Message: string }>(`/seguridad/usuarios/${usuarioId}`, 'PUT', {
+        nombreUsuario: editNombreUsuario.trim(),
+        email: editEmailUsuario.trim(),
+      });
+      mostrarNotificacion(resp.Message, 'success');
+      setUsuarioEditandoId(null);
+      await cargarPanelSeguridadYAuditoria();
+    } catch (err: any) {
+      mostrarNotificacion(err.message || 'Error al editar usuario', 'error');
+    }
+  };
+
+  const generarNuevoBackup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!nombreBackup.trim()) return;
+    setProcesandoBackup(true);
+    try {
+      const creado = await llamarApi<BackupInfoDto>('/seguridad/backups', 'POST', {
+        nombre: nombreBackup.trim(),
+      });
+      setNombreBackup('');
+      setBackupSeleccionado(creado.Archivo);
+      await cargarPanelSeguridadYAuditoria();
+      mostrarNotificacion(`Backup "${creado.Nombre}" generado correctamente.`, 'success');
+    } catch (err: any) {
+      mostrarNotificacion(err.message || 'Error al generar backup', 'error');
+    } finally {
+      setProcesandoBackup(false);
+    }
+  };
+
+  const restaurarDesdeBackup = async () => {
+    if (!backupSeleccionado) {
+      mostrarNotificacion('Seleccione un backup de la lista para restaurar.', 'error');
+      return;
+    }
+    setProcesandoBackup(true);
+    try {
+      const resp = await llamarApi<{ Message: string }>('/seguridad/backups/restaurar', 'POST', {
+        archivo: backupSeleccionado,
+      });
+      await Promise.all([
+        cargarPanelSeguridadYAuditoria(),
+        actualizarListaVehiculos(),
+        actualizarCatalogoYReglas(),
+      ]);
+      mostrarNotificacion(resp.Message, 'success');
+    } catch (err: any) {
+      mostrarNotificacion(err.message || 'Error al restaurar el sistema', 'error');
+    } finally {
+      setProcesandoBackup(false);
     }
   };
 
@@ -350,6 +438,15 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
                             )}
                             <button
                               className="btn-secondary"
+                              onClick={() => abrirEdicionUsuario(u)}
+                              style={{ padding: '0.3rem 0.5rem', fontSize: '0.72rem' }}
+                              title="Editar nombre de usuario y email"
+                            >
+                              <Pencil size={13} />
+                              <span>Editar</span>
+                            </button>
+                            <button
+                              className="btn-secondary"
                               onClick={() => setUsuarioResetId(usuarioResetId === u.Id ? null : u.Id)}
                               style={{ padding: '0.3rem 0.5rem', fontSize: '0.72rem' }}
                               title="Resetear contraseña del usuario"
@@ -373,6 +470,38 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
                           </div>
                         </td>
                       </tr>
+                      {usuarioEditandoId === u.Id && (
+                        <tr>
+                          <td colSpan={4} style={{ padding: '0.65rem', background: 'rgba(59, 130, 246, 0.08)' }}>
+                            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <input
+                                type="text"
+                                className="form-input"
+                                placeholder="Nombre de usuario"
+                                value={editNombreUsuario}
+                                onChange={(e) => setEditNombreUsuario(e.target.value)}
+                                style={{ flex: 1, minWidth: '140px', fontSize: '0.78rem', padding: '0.4rem 0.6rem' }}
+                              />
+                              <input
+                                type="email"
+                                className="form-input"
+                                placeholder="Email"
+                                value={editEmailUsuario}
+                                onChange={(e) => setEditEmailUsuario(e.target.value)}
+                                style={{ flex: 1, minWidth: '170px', fontSize: '0.78rem', padding: '0.4rem 0.6rem' }}
+                              />
+                              <button
+                                className="btn-primary"
+                                onClick={() => guardarEdicionUsuario(u.Id)}
+                                style={{ padding: '0.4rem 0.75rem', fontSize: '0.75rem' }}
+                              >
+                                <Check size={14} />
+                                <span>Guardar</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
                       {usuarioResetId === u.Id && (
                         <tr>
                           <td colSpan={4} style={{ padding: '0.65rem', background: 'rgba(249, 115, 22, 0.06)' }}>
@@ -402,6 +531,68 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+
+        {/* 1B. Resguardo y Restauración del Sistema (T07) */}
+        <div className="glass-panel" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div className="panel-header" style={{ marginBottom: 0 }}>
+            <div className="panel-title">
+              <DatabaseBackup size={18} color="var(--accent-color)" />
+              <span>Resguardo y Restauración del Sistema (T07)</span>
+            </div>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>
+              {backupsDisponibles.length} copia(s) disponible(s)
+            </span>
+          </div>
+
+          <form
+            onSubmit={generarNuevoBackup}
+            style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}
+          >
+            <input
+              type="text"
+              className="form-input"
+              placeholder="Nombre del backup (ej: Antes de defensa)"
+              value={nombreBackup}
+              onChange={(e) => setNombreBackup(e.target.value)}
+              required
+              style={{ flex: 1, minWidth: '210px', fontSize: '0.8rem', padding: '0.48rem 0.7rem' }}
+            />
+            <button type="submit" className="btn-primary" disabled={procesandoBackup} style={{ fontSize: '0.8rem', padding: '0.48rem 0.9rem' }}>
+              <DatabaseBackup size={15} />
+              <span>{procesandoBackup ? 'Procesando...' : 'Generar Backup'}</span>
+            </button>
+          </form>
+
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="form-select"
+              value={backupSeleccionado}
+              onChange={(e) => setBackupSeleccionado(e.target.value)}
+              disabled={backupsDisponibles.length === 0 || procesandoBackup}
+              style={{ flex: 1, minWidth: '220px', fontSize: '0.8rem', padding: '0.48rem 0.7rem' }}
+            >
+              {backupsDisponibles.length === 0 ? (
+                <option value="">-- No hay backups guardados --</option>
+              ) : (
+                backupsDisponibles.map((b) => (
+                  <option key={b.Archivo} value={b.Archivo}>
+                    {b.Nombre} — {new Date(b.FechaCreacionUtc).toLocaleString('es-AR')}
+                  </option>
+                ))
+              )}
+            </select>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!backupSeleccionado || procesandoBackup}
+              onClick={restaurarDesdeBackup}
+              style={{ fontSize: '0.8rem', padding: '0.48rem 0.9rem', color: 'var(--warning-color)' }}
+            >
+              <RotateCcw size={15} />
+              <span>Restaurar desde Backup</span>
+            </button>
           </div>
         </div>
 
@@ -735,16 +926,57 @@ export const SolapaAdministracion: React.FC<PropiedadesSolapaAdministracion> = (
                     {log.IpAddress && <span> • IP: {log.IpAddress}</span>}
                   </div>
 
-                  {log.OldValues && (
-                    <div style={{ background: 'rgba(239,68,68,0.05)', borderLeft: '2px solid var(--danger-color)', padding: '0.25rem 0.5rem', fontSize: '0.69rem', fontFamily: 'monospace', color: 'var(--text-secondary)', marginBottom: '0.25rem', wordBreak: 'break-all' }}>
-                      Antes: {log.OldValues}
-                    </div>
-                  )}
-                  {log.NewValues && (
-                    <div style={{ background: 'rgba(34,197,94,0.05)', borderLeft: '2px solid var(--success-color)', padding: '0.25rem 0.5rem', fontSize: '0.69rem', fontFamily: 'monospace', color: '#fff', wordBreak: 'break-all' }}>
-                      Después: {log.NewValues}
-                    </div>
-                  )}
+                  {(() => {
+                    let camposDiff: Array<{ campo: string; antes: string; despues: string }> = [];
+                    if (log.OldValues && log.NewValues) {
+                      try {
+                        const objAntes = JSON.parse(log.OldValues);
+                        const objDespues = JSON.parse(log.NewValues);
+                        if (objAntes && objDespues && typeof objAntes === 'object' && typeof objDespues === 'object') {
+                          const claves = Array.from(new Set([...Object.keys(objAntes), ...Object.keys(objDespues)]));
+                          camposDiff = claves
+                            .filter((k) => String(objAntes[k] ?? '') !== String(objDespues[k] ?? ''))
+                            .map((k) => ({
+                              campo: k,
+                              antes: String(objAntes[k] ?? '—'),
+                              despues: String(objDespues[k] ?? '—'),
+                            }));
+                        }
+                      } catch {
+                        camposDiff = [];
+                      }
+                    }
+
+                    if (camposDiff.length > 0) {
+                      return (
+                        <div style={{ background: 'rgba(249,115,22,0.08)', borderLeft: '2px solid var(--accent-color)', padding: '0.35rem 0.55rem', fontSize: '0.73rem', fontFamily: 'monospace', marginBottom: '0.25rem', wordBreak: 'break-word' }}>
+                          {camposDiff.map((d) => (
+                            <div key={d.campo} style={{ color: '#e2e8f0' }}>
+                              <strong style={{ color: 'var(--accent-color)' }}>{d.campo}:</strong>{' '}
+                              <span style={{ color: '#fca5a5' }}>{d.antes}</span>{' '}
+                              <span style={{ color: '#94a3b8' }}>➔</span>{' '}
+                              <span style={{ color: '#86efac', fontWeight: 700 }}>{d.despues}</span>
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <>
+                        {log.OldValues && (
+                          <div style={{ background: 'rgba(239,68,68,0.05)', borderLeft: '2px solid var(--danger-color)', padding: '0.25rem 0.5rem', fontSize: '0.69rem', fontFamily: 'monospace', color: 'var(--text-secondary)', marginBottom: '0.25rem', wordBreak: 'break-all' }}>
+                            Antes: {log.OldValues}
+                          </div>
+                        )}
+                        {log.NewValues && (
+                          <div style={{ background: 'rgba(34,197,94,0.05)', borderLeft: '2px solid var(--success-color)', padding: '0.25rem 0.5rem', fontSize: '0.69rem', fontFamily: 'monospace', color: '#fff', wordBreak: 'break-all' }}>
+                            Después: {log.NewValues}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               );
             })

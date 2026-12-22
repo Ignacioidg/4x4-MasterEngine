@@ -118,6 +118,7 @@ builder.Services.AddScoped<IValidadorPoliticaContrasena, ValidadorPoliticaContra
 builder.Services.AddScoped<IGeneradorTokenJwt, GeneradorTokenJwt>();
 builder.Services.AddScoped<IServicioAutenticacion, ServicioAutenticacion>();
 builder.Services.AddScoped<IServicioGestionSeguridad, ServicioGestionSeguridad>();
+builder.Services.AddScoped<IServicioResguardo, ServicioResguardo>();
 
 // Estrategias GoF de Compatibilidad (Patrón Strategy)
 builder.Services.AddScoped<IEstrategiaReglaCompatibilidad, EstrategiaRequisito>();

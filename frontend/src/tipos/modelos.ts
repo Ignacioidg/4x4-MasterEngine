@@ -163,3 +163,10 @@ export interface ResultadoDecodificarVin {
   VehicleType: string;
   Trim: string;
 }
+
+export interface BackupInfoDto {
+  Archivo: string;
+  Nombre: string;
+  FechaCreacionUtc: string;
+  TamanoBytes: number;
+}

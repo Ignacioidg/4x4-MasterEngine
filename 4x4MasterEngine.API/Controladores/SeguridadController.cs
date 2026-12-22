@@ -13,13 +13,16 @@ namespace MasterEngine4x4.API.Controladores;
 public class SeguridadController : ControllerBase
 {
     private readonly IServicioGestionSeguridad _servicioSeguridad;
+    private readonly IServicioResguardo _servicioResguardo;
     private readonly IUsuarioActual _usuarioActual;
 
     public SeguridadController(
         IServicioGestionSeguridad servicioSeguridad,
+        IServicioResguardo servicioResguardo,
         IUsuarioActual usuarioActual)
     {
         _servicioSeguridad = servicioSeguridad;
+        _servicioResguardo = servicioResguardo;
         _usuarioActual = usuarioActual;
     }
 
@@ -136,5 +139,51 @@ public class SeguridadController : ControllerBase
             return BadRequest(new { Message = resultado.MensajeError });
 
         return Ok(new { Message = "Grupo de permisos eliminado correctamente." });
+    }
+
+    [HttpPut("usuarios/{usuarioId}")]
+    [RequierePermiso(CatalogoPermisos.SeguridadGestionarUsuarios)]
+    public async Task<IActionResult> EditarDatosUsuario(int usuarioId, [FromBody] EditarUsuarioDto dto)
+    {
+        var resultado = await _servicioSeguridad.EditarDatosUsuarioAsync(
+            usuarioId, dto, _usuarioActual.NombreUsuario, _usuarioActual.DireccionIp);
+
+        if (!resultado.EsExitoso)
+            return BadRequest(new { Message = resultado.MensajeError });
+
+        return Ok(new { Message = "Datos del usuario actualizados correctamente." });
+    }
+
+    [HttpGet("backups")]
+    [RequierePermiso(CatalogoPermisos.SeguridadGestionarUsuarios)]
+    public IActionResult ListarBackups()
+    {
+        return Ok(_servicioResguardo.ListarBackups());
+    }
+
+    [HttpPost("backups")]
+    [RequierePermiso(CatalogoPermisos.SeguridadGestionarUsuarios)]
+    public async Task<IActionResult> GenerarBackup([FromBody] CrearBackupDto dto)
+    {
+        var resultado = await _servicioResguardo.GenerarBackupAsync(
+            dto.Nombre, _usuarioActual.NombreUsuario, _usuarioActual.DireccionIp);
+
+        if (!resultado.EsExitoso)
+            return BadRequest(new { Message = resultado.MensajeError });
+
+        return Ok(resultado.Datos);
+    }
+
+    [HttpPost("backups/restaurar")]
+    [RequierePermiso(CatalogoPermisos.SeguridadGestionarUsuarios)]
+    public async Task<IActionResult> RestaurarBackup([FromBody] RestaurarBackupDto dto)
+    {
+        var resultado = await _servicioResguardo.RestaurarBackupAsync(
+            dto.Archivo, _usuarioActual.NombreUsuario, _usuarioActual.DireccionIp);
+
+        if (!resultado.EsExitoso)
+            return BadRequest(new { Message = resultado.MensajeError });
+
+        return Ok(new { Message = "Sistema restaurado exitosamente desde el backup seleccionado." });
     }
 }

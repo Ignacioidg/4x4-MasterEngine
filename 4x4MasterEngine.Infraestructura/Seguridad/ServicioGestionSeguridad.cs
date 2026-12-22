@@ -423,4 +423,34 @@ public class ServicioGestionSeguridad : IServicioGestionSeguridad
         await _contexto.SaveChangesAsync();
         return ResultadoOperacion.Exito();
     }
+
+    public async Task<ResultadoOperacion> EditarDatosUsuarioAsync(
+        int usuarioId,
+        EditarUsuarioDto dto,
+        string adminEjecutor,
+        string direccionIp)
+    {
+        if (string.IsNullOrWhiteSpace(dto.NombreUsuario) || string.IsNullOrWhiteSpace(dto.Email))
+            return ResultadoOperacion.Fallo("El nombre de usuario y el email son obligatorios.");
+
+        var nombreNuevo = dto.NombreUsuario.Trim();
+        var emailNuevo = dto.Email.Trim().ToLowerInvariant();
+
+        var usuario = await _contexto.Usuarios.FindAsync(usuarioId);
+        if (usuario == null)
+            return ResultadoOperacion.Fallo("Usuario no encontrado.");
+
+        bool duplicado = await _contexto.Usuarios.AnyAsync(u =>
+            u.Id != usuarioId &&
+            (u.NombreUsuario.ToLower() == nombreNuevo.ToLower() || u.Email.ToLower() == emailNuevo));
+
+        if (duplicado)
+            return ResultadoOperacion.Fallo("Ya existe otro usuario con ese nombre o correo electrónico.");
+
+        usuario.NombreUsuario = nombreNuevo;
+        usuario.Email = emailNuevo;
+
+        await _contexto.SaveChangesAsync();
+        return ResultadoOperacion.Exito();
+    }
 }
