@@ -42,7 +42,9 @@ public class AdaptadorCatalogoNhtsa : IServicioCatalogoVehiculos
     {
         _clienteHttp = clienteHttp;
         _clienteHttp.BaseAddress = new Uri(UrlBase);
-        _clienteHttp.Timeout = TimeSpan.FromSeconds(10);
+        _clienteHttp.Timeout = TimeSpan.FromSeconds(5);
+        _clienteHttp.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "4x4MasterEngine/6.2");
+        _clienteHttp.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
     }
 
     public List<int> ObtenerAniosDisponibles()
@@ -75,7 +77,7 @@ public class AdaptadorCatalogoNhtsa : IServicioCatalogoVehiculos
             var respuesta = await _clienteHttp.GetFromJsonAsync<RespuestaModelosNhtsa>(ruta);
 
             if (respuesta?.Results == null || respuesta.Results.Count == 0)
-                return new List<ModeloVehiculoDto>();
+                return ObtenerModelosRespaldo(marca);
 
             var modelos = respuesta.Results
                 .Where(r => !string.IsNullOrWhiteSpace(r.ModelName))
@@ -91,15 +93,52 @@ public class AdaptadorCatalogoNhtsa : IServicioCatalogoVehiculos
                 .ToList();
 
             if (modelos.Count > 0)
+            {
                 _cacheModelos[claveCache] = modelos;
+                return modelos;
+            }
 
-            return modelos;
+            return ObtenerModelosRespaldo(marca);
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[NHTSA API Error] Error consultando modelos para {marca} ({anio}): {ex.Message}");
-            return new List<ModeloVehiculoDto>();
+            Console.WriteLine($"[NHTSA API Error] Error consultando modelos para {marca} ({anio}): {ex.Message}. Usando catálogo de respaldo.");
+            return ObtenerModelosRespaldo(marca);
         }
+    }
+
+    private static List<ModeloVehiculoDto> ObtenerModelosRespaldo(string marca)
+    {
+        var catalogoRespaldo = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Toyota"] = new[] { "4Runner", "Hilux", "Land Cruiser", "SW4 / Fortuner", "Tacoma", "Tundra" },
+            ["Jeep"] = new[] { "Cherokee", "Compass", "Gladiator", "Grand Cherokee", "Wrangler", "Wrangler Rubicon" },
+            ["Ford"] = new[] { "Bronco", "Everest", "F-150", "F-150 Raptor", "Maverick", "Ranger", "Ranger Raptor" },
+            ["Chevrolet"] = new[] { "Blazer", "Colorado", "S10", "Silverado 1500", "Trailblazer" },
+            ["RAM"] = new[] { "1500", "2500", "3500", "Rampage" },
+            ["Nissan"] = new[] { "Frontier", "Navara", "Pathfinder", "Patrol", "X-Trail" },
+            ["Volkswagen"] = new[] { "Amarok", "Amarok V6", "Tiguan", "Touareg" },
+            ["Mitsubishi"] = new[] { "L200 / Triton", "Montero / Pajero", "Outlander" },
+            ["Suzuki"] = new[] { "Grand Vitara", "Jimny", "Vitara" },
+            ["Land Rover"] = new[] { "Defender", "Discovery", "Range Rover", "Range Rover Sport" },
+            ["Isuzu"] = new[] { "D-Max", "MU-X" },
+            ["GMC"] = new[] { "Canyon", "Sierra 1500", "Yukon" },
+            ["Dodge"] = new[] { "Durango", "Ram 1500" },
+            ["Mercedes-Benz"] = new[] { "Clase G", "Clase X", "GLC", "GLE" },
+            ["Subaru"] = new[] { "Crosstrek", "Forester", "Outback" }
+        };
+
+        var marcaLimpia = marca.Trim();
+        var lista = catalogoRespaldo.TryGetValue(marcaLimpia, out var modelos)
+            ? modelos
+            : new[] { "Modelo Base 4x4", "Pickup Doble Cabina", "SUV Todoterreno" };
+
+        return lista.Select((nombre, idx) => new ModeloVehiculoDto
+        {
+            ModelId = 9000 + idx,
+            ModelName = nombre,
+            MakeName = marcaLimpia
+        }).ToList();
     }
 
     public async Task<List<string>> ObtenerVersionesAsync(int anio, string marca, string modelo)
